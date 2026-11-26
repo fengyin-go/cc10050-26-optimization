@@ -38,3 +38,6 @@ def overview() -> dict[str, object]:
 # 否则固定路径会被动态路径抢先匹配。
 for module in ROUTERS:
     app.include_router(module.router)
+    alert_router = getattr(module, "alert_router", None)
+    if alert_router is not None:
+        app.include_router(alert_router)

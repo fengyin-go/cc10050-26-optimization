@@ -11,13 +11,18 @@
 .
 ├── frontend/                 Vue 3 + Vite + TypeScript 前端
 │   ├── src/views/WorkbenchView.vue|tsx  全部模块共享工作台
-│   ├── src/data/modules.ts              18个业务模块配置
+│   ├── src/views/ChangeHistoryBackfill.vue  变价历史流水的补算面板
+│   ├── src/data/modules.ts              20个业务模块配置
+│   ├── src/domain/change_history.ts     补算数据层（筛选凭据/快照翻页/批次）
 │   ├── src/api/              统一请求封装
 │   └── vite.config.ts        dev server 配置（open: false）
 ├── backend/                  FastAPI（Python） 后端
 │   ├── app/routers/resource.py  通用查询/导出/登记/动作接口
+│   ├── app/routers/backfill.py  变价补算与告警回执接口
+│   ├── app/backfill.py       补算快照/筛选凭据/回执的内存态
 │   ├── app/services/<key>.py    每个模块独立领域逻辑
 │   ├── app/services/base.py     共享服务骨架
+│   ├── tests/test_backfill.py   补算链路回归测试
 │   └── app/store.py          内存数据仓库与示例数据
 ├── .gitignore
 └── docker-compose.yml
@@ -70,6 +75,29 @@ npm run dev
 | 变价历史流水 | `change_history` | 变价记录 | 商品标识、旧价格、新价格 |
 | 人工复核队列 | `match_review` | 复核记录 | 记录编号、匹配记录、复核结论 |
 | 采集量指标 | `collect_metrics` | 指标记录 | 统计时间、站点名称、抓取量 |
+
+## 变价补算（变价历史流水 → 变价告警规则）
+
+运营从变价历史流水里处理积压时，列表会按「接收先后」翻页；这条链路把翻页
+改成了按「商品规格 + 发现时间」冻结快照再取页，避免待处理记录被同事处置或
+迟到记录插队后页码整体错位。
+
+- `POST /api/change_history/backfill/selections`：按规格与时间窗冻结一轮快照；
+  同签名未提交的轮次默认续用（`resume: false` 才新开一轮）。
+- `GET /api/change_history/backfill/selections/{no}/page?page=&size=`：在快照上切片；
+  `late` 单独列出快照后才到达、仍在途或修订已变化的记录，标明归入下一轮。
+- `POST /api/change_history/backfill/selections/{no}/choose`：跨页勾选；别的规格、
+  已消费、已被处置或不在快照内的记录会被拒绝并给出原因。
+- `POST /api/change_history/backfill/selections/{no}/submit`：只消费本轮显式选中的
+  事件，逐条复核规格/修订/状态；同一轮重复提交返回原批次，不二次消费。
+- `POST /api/price_alert/{id}/backfill/batches/{batch}/consume`：告警规则读取批次，
+  逐笔判定阈值，并把每笔实际补算与同范围此前已处理的凭据一起写回回执；
+  同一规则重复读取只重放回执。
+
+补算资格 = 待核实 + 已到达 + 规格/时间窗匹配 + 未消费当前修订。
+展示顺序按发生时间 → 修订 → 接收序号排列，接收先后只做兜底。
+
+回归测试：`cd backend && .venv/bin/python -m unittest discover -s tests -t .`
 
 ## 约定
 
